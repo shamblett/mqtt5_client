@@ -1,3 +1,6 @@
+# 5.5.0
+- [Issue 213](https://github.com/shamblett/mqtt5_client/issues/213)
+
 # 5.4.1
 - [Issue 210](https://github.com/shamblett/mqtt5_client/issues/210)
 
