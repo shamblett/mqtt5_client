@@ -47,6 +47,10 @@ class MqttSynchronousServerConnectionHandler
       );
     }
     do {
+      if (cancelled) {
+        connectionStatus.state = MqttConnectionState.disconnected;
+        break;
+      }
       // Initiate the connection
       MqttLogger.log(
         'MqttSynchronousServerConnectionHandler::internalConnect - '
@@ -124,7 +128,7 @@ class MqttSynchronousServerConnectionHandler
         }
       } on Exception {
         // Ignore exceptions in an auto reconnect sequence
-        if (autoReconnectInProgress!) {
+        if (autoReconnectInProgress! || cancelled) {
           MqttLogger.log(
             'MqttSynchronousServerConnectionHandler::internalConnect'
             ' exception thrown during auto reconnect - ignoring',
@@ -132,6 +136,16 @@ class MqttSynchronousServerConnectionHandler
         } else {
           rethrow;
         }
+      }
+      if (cancelled) {
+        MqttLogger.log(
+          'MqttSynchronousServerConnectionHandler::internalConnect - '
+          'connect cancelled, aborting',
+        );
+        connection?.onDisconnected = null;
+        connection?.disconnect(auto: true);
+        connectionStatus.state = MqttConnectionState.disconnected;
+        break;
       }
       MqttLogger.log(
         'MqttSynchronousServerConnectionHandler::internalConnect - '
@@ -150,11 +164,20 @@ class MqttSynchronousServerConnectionHandler
       // We're the sync connection handler so we need to wait for the
       // brokers acknowledgement of the connection.
       await connectTimer.sleep();
+      if (cancelled) {
+        connection?.onDisconnected = null;
+        connection?.disconnect(auto: true);
+        connectionStatus.state = MqttConnectionState.disconnected;
+        break;
+      }
       connectionAttempts++;
       // If we are authenticating we must keep waiting for the connect
       // acknowledgement to indicate the end of the authentication sequence.
       if (authenticationRequested!) {
         do {
+          if (cancelled) {
+            break;
+          }
           MqttLogger.log(
             'MqttSynchronousServerConnectionHandler::internalConnect - awaiting end of authentication sequence',
           );
@@ -162,14 +185,21 @@ class MqttSynchronousServerConnectionHandler
             MqttConstants.millisecondsMultiplier,
           );
           await connectTimer.sleep();
-        } while (connectionStatus.state != MqttConnectionState.connected);
+        } while (connectionStatus.state != MqttConnectionState.connected &&
+            !cancelled);
+        if (cancelled) {
+          connection?.onDisconnected = null;
+          connection?.disconnect(auto: true);
+          connectionStatus.state = MqttConnectionState.disconnected;
+          break;
+        }
       }
       MqttLogger.log(
         'MqttSynchronousServerConnectionHandler::internalConnect - '
         'post sleep, state = $connectionStatus',
       );
       if (connectionStatus.state != MqttConnectionState.connected) {
-        if (!autoReconnectInProgress!) {
+        if (!autoReconnectInProgress! && !cancelled) {
           MqttLogger.log(
             'MqttSynchronousMqttServerConnectionHandler::internalConnect failed, attempt $connectionAttempts',
           );
@@ -182,10 +212,11 @@ class MqttSynchronousServerConnectionHandler
         }
       }
     } while (connectionStatus.state != MqttConnectionState.connected &&
+        !cancelled &&
         connectionAttempts < maxConnectionAttempts!);
     // If we've failed to handshake with the broker, throw an exception.
     if (connectionStatus.state != MqttConnectionState.connected) {
-      if (!autoReconnectInProgress!) {
+      if (!autoReconnectInProgress! && !cancelled) {
         MqttLogger.log(
           'MqttSynchronousServerConnectionHandler::internalConnect failed',
         );
@@ -214,7 +245,9 @@ class MqttSynchronousServerConnectionHandler
       'MqttSynchronousServerConnectionHandler::internalConnect '
       'exited with state $connectionStatus',
     );
-    initialConnectionComplete = true;
+    if (!cancelled) {
+      initialConnectionComplete = true;
+    }
     return connectionStatus;
   }
 }

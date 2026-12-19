@@ -157,6 +157,8 @@ class MqttServerNormalConnection extends MqttServerConnection<Socket> {
     void Function(dynamic) onError,
     void Function() onDone,
   ) {
-    client?.listen(onData, onError: onError, onDone: onDone);
+    if (client != null) {
+      listeners.add(client!.listen(onData, onError: onError, onDone: onDone));
+    }
   }
 }

@@ -86,6 +86,9 @@ abstract class MqttServerConnection<T extends Object>
     Object? lastError;
     StackTrace? lastStack;
     for (final address in addresses) {
+      if (clientEventBus != null && clientEventBus!.streamController.isClosed) {
+        break;
+      }
       try {
         return await attempt(address);
       } catch (e, stack) {
@@ -97,7 +100,12 @@ abstract class MqttServerConnection<T extends Object>
         lastStack = stack;
       }
     }
-    Error.throwWithStackTrace(lastError!, lastStack!);
+    if (lastError != null && lastStack != null) {
+      Error.throwWithStackTrace(lastError, lastStack);
+    }
+    throw MqttNoConnectionException(
+      'MqttServerConnection::_connectToServer - connection cancelled',
+    );
   }
 
   /// Write data to the client. Must be implemented by subclasses.

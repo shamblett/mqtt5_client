@@ -318,7 +318,9 @@ class MqttServerWs2Connection extends MqttServerConnection<WebSocket> {
     void Function(dynamic) onError,
     void Function() onDone,
   ) {
-    client?.listen(onData, onError: onError, onDone: onDone);
+    if (client != null) {
+      listeners.add(client!.listen(onData, onError: onError, onDone: onDone));
+    }
   }
 
   Future<bool> _performWSHandshake(Socket socket, Uri uri) {
