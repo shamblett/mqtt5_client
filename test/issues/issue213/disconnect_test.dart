@@ -13,15 +13,19 @@ class Broker {
     server.listen((socket) {
       connections++;
       sockets.add(socket);
-      socket.listen((bytes) {
-        final type = bytes[0] >> 4;
-        if (type == 1) {
-          connectPackets++;
-          socket.add([0x20, 3, 0, 0, 0]);
-        } else if (type == 12) {
-          socket.add([0xd0, 0]);
-        }
-      }, onError: (_) {}, onDone: () {});
+      socket.listen(
+        (bytes) {
+          final type = bytes[0] >> 4;
+          if (type == 1) {
+            connectPackets++;
+            socket.add([0x20, 3, 0, 0, 0]);
+          } else if (type == 12) {
+            socket.add([0xd0, 0]);
+          }
+        },
+        onError: (_) {},
+        onDone: () {},
+      );
     });
   }
   static Future<Broker> start(int port) async =>
@@ -55,12 +59,16 @@ Future<void> main() async {
 
   // The application gives up on this client.
   client.disconnect();
-  print('${DateTime.now()} disconnect() called, state: ${client.connectionStatus!.state}');
+  print(
+    '${DateTime.now()} disconnect() called, state: ${client.connectionStatus!.state}',
+  );
 
   // The broker comes back on the same port.
   broker = await Broker.start(port);
   await Future<void>.delayed(const Duration(seconds: 30));
-  print('${DateTime.now()} after disconnect(): ${broker.connections} TCP connections, '
-      '${broker.connectPackets} CONNECT packets received by the broker');
+  print(
+    '${DateTime.now()} after disconnect(): ${broker.connections} TCP connections, '
+    '${broker.connectPackets} CONNECT packets received by the broker',
+  );
   exit(0);
 }
