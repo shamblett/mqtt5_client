@@ -211,6 +211,8 @@ class MqttServerSecureConnection extends MqttServerConnection<SecureSocket> {
     void Function(dynamic) onError,
     void Function() onDone,
   ) {
-    client?.listen(onData, onError: onError, onDone: onDone);
+    if (client != null) {
+      listeners.add(client!.listen(onData, onError: onError, onDone: onDone));
+    }
   }
 }

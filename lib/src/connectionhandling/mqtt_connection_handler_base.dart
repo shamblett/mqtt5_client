@@ -55,7 +55,9 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
 
   /// The broker connection acknowledgment timer
   @protected
-  late MqttCancellableAsyncSleep connectTimer;
+  MqttCancellableAsyncSleep connectTimer = MqttCancellableAsyncSleep(
+    MqttConstants.defaultConnectionAttemptTimeoutPeriod,
+  );
 
   /// The event bus
   @protected
@@ -67,7 +69,7 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
 
   /// The connection
   @protected
-  late dynamic connection;
+  dynamic connection;
 
   /// Indicates if the connect message has an authentication method
   /// i.e. authentication has been requested.
@@ -88,9 +90,16 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
   @protected
   bool initialConnectionComplete = false;
 
+  /// Solicited disconnect has cancelled this connection handler
+  @protected
+  bool cancelled = false;
+
   /// Connection status
   @override
   MqttConnectionStatus connectionStatus = MqttConnectionStatus();
+
+  final List<StreamSubscription<dynamic>> _listeners =
+      <StreamSubscription<dynamic>>[];
 
   /// Initializes a new instance of the [MqttConnectionHandlerBase] class.
   MqttConnectionHandlerBase(
@@ -117,7 +126,9 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
       await internalConnect(server, port, message);
       return connectionStatus;
     } on Exception {
-      connectionStatus.state = MqttConnectionState.faulted;
+      if (!cancelled) {
+        connectionStatus.state = MqttConnectionState.faulted;
+      }
       rethrow;
     }
   }
@@ -134,6 +145,12 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
   @protected
   void autoReconnect(MqttAutoReconnect reconnectEvent) async {
     MqttLogger.log('MqttConnectionHandlerBase::autoReconnect entered');
+    if (cancelled) {
+      MqttLogger.log(
+        'MqttConnectionHandlerBase::autoReconnect - cancelled, exiting',
+      );
+      return;
+    }
     // If already in progress exit and we were not connected return
     if (autoReconnectInProgress! && !reconnectEvent.wasConnected) {
       return;
@@ -142,6 +159,13 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
     // If the auto reconnect callback is set call it
     if (onAutoReconnect != null) {
       onAutoReconnect!();
+    }
+    if (cancelled) {
+      autoReconnectInProgress = false;
+      MqttLogger.log(
+        'MqttConnectionHandlerBase::autoReconnect - cancelled in callback, exiting',
+      );
+      return;
     }
 
     // If we are connected disconnect from the broker.
@@ -156,17 +180,26 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
       );
       connectionStatus.state = MqttConnectionState.disconnecting;
     }
-    connection.disconnect(auto: true);
-    connection.onDisconnected = null;
+    connection?.disconnect(auto: true);
+    connection?.onDisconnected = null;
     MqttLogger.log(
       'MqttConnectionHandlerBase::autoReconnect - attempting reconnection',
     );
     connectionStatus = await connect(server, port, connectionMessage);
     autoReconnectInProgress = false;
+    if (cancelled) {
+      connection?.onDisconnected = null;
+      connection?.disconnect(auto: true);
+      connectionStatus.state = MqttConnectionState.disconnected;
+      MqttLogger.log(
+        'MqttConnectionHandlerBase::autoReconnect - cancelled during connect, exiting',
+      );
+      return;
+    }
     if (connectionStatus.state == MqttConnectionState.connected) {
-      connection.onDisconnected = onDisconnected;
+      connection?.onDisconnected = onDisconnected;
       // Fire the re subscribe event.
-      clientEventBus!.fire(MqttResubscribe(fromAutoReconnect: true));
+      clientEventBus?.fire(MqttResubscribe(fromAutoReconnect: true));
       MqttLogger.log(
         'MqttConnectionHandlerBase::autoReconnect - auto reconnect complete',
       );
@@ -271,7 +304,14 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
   @override
   MqttConnectionState disconnect([MqttDisconnectMessage? disconnectMessage]) {
     MqttLogger.log('MqttConnectionHandlerBase::disconnect');
-    if (connectionStatus.state == MqttConnectionState.connected) {
+    if (cancelled) {
+      return connectionStatus.state;
+    }
+    final wasConnected =
+        connectionStatus.state == MqttConnectionState.connected;
+    cancelled = true;
+    autoReconnectInProgress = false;
+    if (wasConnected) {
       // Send a disconnect message to the broker
       if (disconnectMessage == null) {
         sendMessage(
@@ -283,6 +323,16 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
         sendMessage(disconnectMessage);
       }
     }
+    for (final listener in _listeners) {
+      listener.cancel();
+    }
+    _listeners.clear();
+    connectTimer.cancel();
+    connection?.onDisconnected = null;
+    if (!wasConnected) {
+      connection?.disconnect(auto: true);
+    }
+    clientEventBus = null;
     // Disconnect
     _performConnectionDisconnect();
     return connectionStatus.state;
@@ -332,11 +382,14 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
 
   /// Initialise the event listeners;
   void initialiseListeners() {
-    clientEventBus!.on<MqttAutoReconnect>().listen(autoReconnect);
-    clientEventBus!.on<MqttMessageAvailable>().listen(messageAvailable);
-    clientEventBus!.on<MqttConnectAckMessageAvailable>().listen(
-      connectAckReceived,
-    );
+    _listeners
+      ..add(clientEventBus!.on<MqttAutoReconnect>().listen(autoReconnect))
+      ..add(clientEventBus!.on<MqttMessageAvailable>().listen(messageAvailable))
+      ..add(
+        clientEventBus!.on<MqttConnectAckMessageAvailable>().listen(
+          connectAckReceived,
+        ),
+      );
   }
 
   // Reason code check, returns true if the reason code is valid and not an error
@@ -389,6 +442,5 @@ abstract class MqttConnectionHandlerBase implements MqttIConnectionHandler {
       'MqttConnectionHandlerBase::_performConnectionDisconnect entered',
     );
     connectionStatus.state = MqttConnectionState.disconnected;
-    clientEventBus = null;
   }
 }

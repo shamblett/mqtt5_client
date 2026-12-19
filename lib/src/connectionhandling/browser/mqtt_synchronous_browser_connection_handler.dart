@@ -35,6 +35,10 @@ class MqttSynchronousBrowserConnectionHandler
       'MqttSynchronousMqttBrowserConnectionHandler::internalConnect entered',
     );
     do {
+      if (cancelled) {
+        connectionStatus.state = MqttConnectionState.disconnected;
+        break;
+      }
       // Initiate the connection
       MqttLogger.log(
         'MqttSynchronousMqttBrowserConnectionHandler::internalConnect - '
@@ -64,7 +68,7 @@ class MqttSynchronousBrowserConnectionHandler
         }
       } on Exception {
         // Ignore exceptions in an auto reconnect sequence
-        if (autoReconnectInProgress!) {
+        if (autoReconnectInProgress! || cancelled) {
           MqttLogger.log(
             'MqttSynchronousMqttBrowserConnectionHandler::internalConnect'
             ' exception thrown during auto reconnect - ignoring',
@@ -72,6 +76,16 @@ class MqttSynchronousBrowserConnectionHandler
         } else {
           rethrow;
         }
+      }
+      if (cancelled) {
+        MqttLogger.log(
+          'MqttSynchronousMqttBrowserConnectionHandler::internalConnect - '
+          'connect cancelled, aborting',
+        );
+        connection?.onDisconnected = null;
+        connection?.disconnect(auto: true);
+        connectionStatus.state = MqttConnectionState.disconnected;
+        break;
       }
       MqttLogger.log(
         'MqttSynchronousMqttBrowserConnectionHandler::internalConnect - '
@@ -90,13 +104,19 @@ class MqttSynchronousBrowserConnectionHandler
       // We're the sync connection handler so we need to wait for the
       // brokers acknowledgement of the connections
       await connectTimer.sleep();
+      if (cancelled) {
+        connection?.onDisconnected = null;
+        connection?.disconnect(auto: true);
+        connectionStatus.state = MqttConnectionState.disconnected;
+        break;
+      }
       connectionAttempts++;
       MqttLogger.log(
         'MqttSynchronousMqttBrowserConnectionHandler::internalConnect - '
         'post sleep, state = $connectionStatus',
       );
       if (connectionStatus.state != MqttConnectionState.connected) {
-        if (!autoReconnectInProgress!) {
+        if (!autoReconnectInProgress! && !cancelled) {
           MqttLogger.log(
             'MqttSynchronousMqttBrowserConnectionHandler::internalConnect failed, attempt $connectionAttempts',
           );
@@ -109,10 +129,11 @@ class MqttSynchronousBrowserConnectionHandler
         }
       }
     } while (connectionStatus.state != MqttConnectionState.connected &&
+        !cancelled &&
         connectionAttempts < maxConnectionAttempts!);
     // If we've failed to handshake with the broker, throw an exception.
     if (connectionStatus.state != MqttConnectionState.connected) {
-      if (!autoReconnectInProgress!) {
+      if (!autoReconnectInProgress! && !cancelled) {
         MqttLogger.log(
           'MqttSynchronousMqttBrowserConnectionHandler::internalConnect failed',
         );
@@ -141,7 +162,9 @@ class MqttSynchronousBrowserConnectionHandler
       'MqttSynchronousMqttBrowserConnectionHandler::internalConnect '
       'exited with state $connectionStatus',
     );
-    initialConnectionComplete = true;
+    if (!cancelled) {
+      initialConnectionComplete = true;
+    }
     return connectionStatus;
   }
 }
