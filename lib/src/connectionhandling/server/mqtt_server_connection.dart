@@ -238,7 +238,7 @@ abstract class MqttServerConnection<T extends Object>
   }
 
   // Check for a timeout exception
-  bool _isSocketTimeout(Exception e) {
+  bool _isSocketTimeout(Object e) {
     if (e is SocketException) {
       // There are different timeout codes for Linux and Windows so check for both
       if (e.osError?.errorCode == wsaETimedOut ||
