@@ -23,7 +23,8 @@ Future<void> main(List<String> args) async {
   try {
     await client.connect();
     stdout.writeln(
-        'connect() returned, state: ${client.connectionStatus?.state}');
+      'connect() returned, state: ${client.connectionStatus?.state}',
+    );
   } catch (e) {
     stdout.writeln('connect() threw ${e.runtimeType}: $e');
   }
